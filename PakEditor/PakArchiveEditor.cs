@@ -1,41 +1,66 @@
-﻿using PakEditor.Model;
+using PakEditor.Model;
 
 namespace PakEditor
 {
     public class PakArchiveEditor
     {
-        public PakArchiveEditor()
+        public void ListPak(string archive)
         {
-            ImportPak();
-        }
-
-        public void ExtractPak()
-        {
-            using (var file = File.Open(@"G:\SteamLibrary\steamapps\common\Quake 2\rerelease\baseq2\pak0.pak", FileMode.Open))
+            using (var file = File.OpenRead(archive))
             using (var reader = new PakFileReader(file))
             {
                 var pakFile = reader.ReadPakFile();
 
                 foreach (var entry in pakFile.Files)
                 {
-                    var outPath = $@"G:\SteamLibrary\steamapps\common\Quake 2\rerelease\baseq2\pak0\{entry.FileName}";
-                    Directory.CreateDirectory(Path.GetDirectoryName(outPath));
-
-                    var data = reader.ReadEntry(entry);
-                    File.WriteAllBytes(outPath, data);
+                    Console.WriteLine($"{entry.Offset,12} {entry.Size,10}  {entry.FileName}");
                 }
+
+                Console.WriteLine($"{pakFile.Files.Count} entries in {archive}");
             }
         }
 
-        public void ImportPak()
+        public void ExtractPak(string archive, string outputFolder, string? filter = null)
         {
-            var path = @"D:\Preklady\Quake 2\pak1";
-            var files = Directory.GetFiles(path, "*", SearchOption.AllDirectories).Where(f => !f.EndsWith(".psd") && (!f.EndsWith(".tga") || f.Contains("n64"))).OrderBy(f => f);
+            using (var file = File.OpenRead(archive))
+            using (var reader = new PakFileReader(file))
+            {
+                var pakFile = reader.ReadPakFile();
+                var extracted = 0;
+
+                foreach (var entry in pakFile.Files)
+                {
+                    if (filter != null && !entry.FileName.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var outPath = Path.Combine(outputFolder, entry.FileName.Replace('/', Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
+
+                    File.WriteAllBytes(outPath, reader.ReadEntry(entry));
+                    extracted++;
+                }
+
+                Console.WriteLine($"Extracted {extracted} entries to {outputFolder}");
+            }
+        }
+
+        public void BuildPak(string inputFolder, string archive, string[]? excludedExtensions = null)
+        {
+            inputFolder = Path.GetFullPath(inputFolder).TrimEnd(Path.DirectorySeparatorChar);
+            excludedExtensions ??= Array.Empty<string>();
+
+            var files = Directory.GetFiles(inputFolder, "*", SearchOption.AllDirectories)
+                .Where(f => !excludedExtensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+                .OrderBy(f => f, StringComparer.Ordinal);
 
             var pakFile = new PakFile();
             pakFile.Magic = "PACK";
 
-            using (var outFile = File.Create(@"G:\SteamLibrary\steamapps\common\Quake 2\rerelease\baseq2\pak1.pak"))
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(archive))!);
+
+            using (var outFile = File.Create(archive))
             using (var writer = new PakFileWriter(outFile))
             {
                 writer.Write(pakFile);
@@ -45,14 +70,14 @@ namespace PakEditor
                     var data = File.ReadAllBytes(file);
                     var entry = new PakEntry();
 
-                    var filePath = file.Split($"{path}\\");
-
-                    entry.FileName = filePath[1];
+                    entry.FileName = Path.GetRelativePath(inputFolder, file).Replace('\\', '/');
                     entry.Size = data.Length;
                     entry.Offset = (int)writer.BaseStream.Position;
 
                     writer.Write(data);
                     pakFile.Files.Add(entry);
+
+                    Console.WriteLine($"{entry.Size,10}  {entry.FileName}");
                 }
 
                 pakFile.FileTableOffset = (int)writer.BaseStream.Position;
@@ -65,6 +90,8 @@ namespace PakEditor
 
                 writer.Write(pakFile);
             }
+
+            Console.WriteLine($"Wrote {pakFile.Files.Count} entries to {archive}");
         }
     }
 }
